@@ -1,0 +1,193 @@
+{
+  "device": "M5 Pro, 16 GPU cores, 48 GiB unified memory, Metal 4",
+  "system": "macOS 27.2.1",
+  "comfyui": "0.48.2",
+  "frontend": "1.61.16",
+  "python": "3.13.12",
+  "ffmpeg": "9.1",
+  "parameters": {
+    "frames": 56,
+    "fps": 24,
+    "seed": 42,
+    "steps": 8,
+    "turbo_strength": 1,
+    "motion_strength": 1,
+    "attention": "preview4",
+    "sampler": "euler",
+    "prompt": "motion_transfer:\nsubject_definitions:\n<Subject 1> is the orange rubber ball shown in <Picture 1>.\nsummary:\n[video generation + reference] <Subject 1> moves to the right following the guide video.\nretention_analysis:\nKeep the orange sphere consistent in shape, color and size. Follow each bounce in the guide.\ndetailed_description:\n[Shot 1] A fixed camera frames an orange ball bouncing gently across the floor against a plain blue-gray wall. The light is soft and constant.\noverall_soundscape:\nQuiet room tone, light taps as the ball touches the floor. No voices.\nnon_diegetic_music:\nNone.",
+    "guide": "Synthetic orange ball, source 608x352 at 24 fps, first 56 frames of 8 seconds. The first frame is the reference image."
+  },
+  "measurement": "One execution per graph. Server timestamps exclude queue wait. Each H3 process starts cold. Swap is sampled system-wide. Peak footprint is for each native process. Center errors are expressed in guide pixels. Audio in this synthetic test is nearly silent.",
+  "basic_legacy_guide": {
+    "comfy_execution_seconds": 245.459,
+    "swap_peak_growth_gib": 0.0,
+    "comfy_reused_inputs": [],
+    "passes": [
+      {
+        "context_open_seconds": 1.6927,
+        "dit_prepare_including_lora_seconds": 15.9022,
+        "denoise_seconds": 87.0406,
+        "step_seconds": [
+          10.9932,
+          10.6071,
+          10.5396,
+          10.6289,
+          10.4853,
+          10.8512,
+          11.5207,
+          11.4147
+        ],
+        "audio_decode_with_load_seconds": 0.6301,
+        "video_decode_with_load_seconds": 12.0124,
+        "ffmpeg_seconds": 0.0963,
+        "peak_footprint_gib": 22.448,
+        "motion_guide_seconds": 112.4022,
+        "mean_step_seconds": 10.880088,
+        "native_seconds": 244.7955,
+        "guide_cache_hit": false,
+        "tensorops_guide": false,
+        "output": {
+          "width": 608,
+          "height": 352,
+          "frames": 56,
+          "fps": 24,
+          "video": "h264",
+          "audio": "aac",
+          "audio_sample_rate": 32000,
+          "audio_channels": 2,
+          "mean_center_error_px": 60.114,
+          "end_center_error_px": 205.941,
+          "audio_rms_dbfs": -96.94
+        }
+      }
+    ]
+  },
+  "basic_aligned": {
+    "comfy_execution_seconds": 156.23,
+    "swap_peak_growth_gib": 0.0,
+    "comfy_reused_inputs": [],
+    "passes": [
+      {
+        "context_open_seconds": 1.4302,
+        "dit_prepare_including_lora_seconds": 16.0098,
+        "denoise_seconds": 95.4497,
+        "step_seconds": [
+          11.9378,
+          11.9611,
+          11.9724,
+          11.7346,
+          11.5764,
+          11.7749,
+          12.0211,
+          12.4715
+        ],
+        "audio_decode_with_load_seconds": 0.625,
+        "video_decode_with_load_seconds": 12.2776,
+        "ffmpeg_seconds": 0.0954,
+        "peak_footprint_gib": 21.952,
+        "motion_guide_seconds": 14.8848,
+        "mean_step_seconds": 11.931225,
+        "native_seconds": 155.8893,
+        "guide_cache_hit": false,
+        "tensorops_guide": true,
+        "output": {
+          "width": 608,
+          "height": 352,
+          "frames": 56,
+          "fps": 24,
+          "video": "h264",
+          "audio": "aac",
+          "audio_sample_rate": 32000,
+          "audio_channels": 2,
+          "mean_center_error_px": 2.027,
+          "end_center_error_px": 2.378,
+          "audio_rms_dbfs": -96.82
+        }
+      }
+    ]
+  },
+  "hq_balanced_56_frames": {
+    "comfy_execution_seconds": 570.846,
+    "swap_peak_growth_gib": 0.0,
+    "comfy_reused_inputs": [
+      "reference image",
+      "guide clip"
+    ],
+    "passes": [
+      {
+        "context_open_seconds": 1.5217,
+        "dit_prepare_including_lora_seconds": 14.9692,
+        "denoise_seconds": 267.1374,
+        "step_seconds": [
+          32.681,
+          33.0849,
+          33.8225,
+          33.527,
+          34.2109,
+          34.1611,
+          32.9609,
+          32.6892
+        ],
+        "audio_decode_with_load_seconds": 0.5243,
+        "video_decode_with_load_seconds": 25.875,
+        "ffmpeg_seconds": 0.1,
+        "peak_footprint_gib": 22.886,
+        "motion_guide_seconds": 36.6002,
+        "mean_step_seconds": 33.392187,
+        "native_seconds": 358.9236,
+        "guide_cache_hit": false,
+        "tensorops_guide": true,
+        "output": {
+          "width": 896,
+          "height": 512,
+          "frames": 56,
+          "fps": 24,
+          "video": "h264",
+          "audio": "aac",
+          "audio_sample_rate": 32000,
+          "audio_channels": 2,
+          "mean_center_error_px": 2.705,
+          "end_center_error_px": 0.238,
+          "audio_rms_dbfs": -96.77
+        }
+      },
+      {
+        "context_open_seconds": 1.4919,
+        "dit_prepare_including_lora_seconds": 14.5077,
+        "denoise_seconds": 132.2328,
+        "step_seconds": [
+          65.2931,
+          66.9397
+        ],
+        "audio_decode_with_load_seconds": 0.7431,
+        "video_decode_with_load_seconds": 47.4618,
+        "ffmpeg_seconds": 0.1551,
+        "peak_footprint_gib": 23.826,
+        "motion_guide_seconds": null,
+        "mean_step_seconds": 66.1164,
+        "native_seconds": 208.678,
+        "guide_cache_hit": true,
+        "tensorops_guide": false,
+        "output": {
+          "width": 1344,
+          "height": 768,
+          "frames": 56,
+          "fps": 24,
+          "video": "h264",
+          "audio": "aac",
+          "audio_sample_rate": 32000,
+          "audio_channels": 2,
+          "mean_center_error_px": 2.838,
+          "end_center_error_px": 0.926,
+          "audio_rms_dbfs": -96.77
+        }
+      }
+    ],
+    "audio_reused_from_first_pass": true,
+    "upscale": "LBH 2D Conv V1 tier 2",
+    "sigma": 0.55,
+    "refine_steps": 2,
+    "face_detail": false,
+    "upscale_processing_seconds": 1.74
+  }
+}

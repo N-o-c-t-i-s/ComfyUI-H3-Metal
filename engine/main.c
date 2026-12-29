@@ -1,0 +1,764 @@
+#include "h3.h"
+#include "h3_cli.h"
+#include "h3_host.h"
+#include "h3_terminal.h"
+#include "h3_internal.h"
+#include "h3_lora.h"
+
+#include <errno.h>
+#include <getopt.h>
+#include <inttypes.h>
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <time.h>
+#include <mach/mach.h>
+
+static void timeline(const char *phase, int completed, int total) {
+    if (!getenv("H3_TIMELINE")) return;
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    fprintf(stderr, "\n@phase %.6f %d %d %s\n",
+            (double)ts.tv_sec + (double)ts.tv_nsec * 1e-9, completed, total, phase);
+    task_vm_info_data_t vm = {0};
+    mach_msg_type_number_t count = TASK_VM_INFO_COUNT;
+    if (task_info(mach_task_self(), TASK_VM_INFO, (task_info_t)&vm, &count) == KERN_SUCCESS) {
+        fprintf(stderr, "@memory %llu %lld %llu\n",
+                (unsigned long long)vm.phys_footprint,
+                (long long)vm.ledger_phys_footprint_peak,
+                (unsigned long long)vm.resident_size_peak);
+    }
+}
+
+static h3_lora_spec *cli_loras;
+static void free_cli_loras(void) { free(cli_loras); cli_loras = NULL; }
+static void usage(const char *program) {
+    fprintf(stderr,
+        "Usage: %s -d MODEL_DIR [options]              # interactive\n"
+        "       %s -d MODEL_DIR -p PROMPT [-o OUTPUT] [options]\n"
+        "       %s -d MODEL_DIR --info\n\n"
+        "Options:\n"
+        "  -d, --model-dir PATH   MiniMax-H3 local directory\n"
+        "      --manifest PATH     Execute strict version-1 JSON manifest (standalone)\n"
+        "      --capabilities-json  Probe native interfaces without loading models\n"
+        "      --schedule-json SCHEDULER STEPS VIDEO_SHIFT AUDIO_SHIFT\n"
+        "                          Resolve native sigma schedule without loading models\n"
+        "  -p, --prompt TEXT      Raw H3 prompt\n"
+        "  -o, --output PATH      Output MP4 (default: outputs/h3.mp4)\n"
+        "      --width N          Output width (default: 864)\n"
+        "      --height N         Output height (default: 480)\n"
+        "      --render-width N   Lower internal model width (optional)\n"
+        "      --render-height N  Lower internal model height (optional)\n"
+        "      --frames N         Requested frames (default: 56)\n"
+        "      --seconds N        Requested duration at 24 fps (instead of --frames)\n"
+        "      --steps N          Denoising passes (default: 20)\n"
+        "      --reuse N          Denoiser reuse: 1 close, 2 fast, 3 aggressive\n"
+        "      --layers N         DiT blocks: 50 exact, 45 fast, 40 aggressive\n"
+        "      --core-reuse N     Core refresh: 1 exact, 4 fast, 6 aggressive\n"
+        "      --token-reduction  Pair video tokens in middle DiT blocks\n"
+        "      --ssd-streaming    Stream original BF16 DiT layers from SSD\n"
+        "      --lora PATH STRENGTH  Add immutable adapter (repeatable)\n"
+        "      --lora-model fl2va|ref2va  Immutable adapter target (default fl2va)\n"
+        "      --sampler euler|lcm|res_multistep|er_sde  Default euler\n"
+        "      --scheduler serving|simple|beta|beta57|sgm_uniform  Default serving; serving requires Euler\n"
+        "      --video-shift FLOAT --audio-shift FLOAT  Defaults 12 and 3\n"
+        "      --use-int8-row-fc2 Faster one-scale int8 FC2 (M5)\n"
+        "      --use-reference-rope  Disable native 256 RoPE adaptation\n"
+        "      --use-slower-bf16-mlp  Force close-reference BF16/MPS MLP\n"
+        "      --use-slower-bf16-qkv  Force close-reference BF16 QKV\n"
+        "      --use-slower-bf16-attention-output  Force BF16 attention output\n"
+        "      --use-slower-row-major-attention-output  Restore SDPA transpose\n"
+        "      --use-slower-unfused-int8-inputs  Keep standalone quantizers\n"
+        "      --use-slower-unfused-qkv-rope  Keep separate Q/K norm/RoPE\n"
+        "      --use-slower-scalar-qkv-rms  Force scalar Q/K RMS loads\n"
+        "      --use-slower-uncached-int8-scales  Reread projection scales\n"
+        "      --use-slower-dynamic-fc1-k  Use runtime-bound FC1 K loop\n"
+        "      --use-slower-grouped-quantizer  Force 256-thread FC2 quantizer\n"
+        "      --seed N           Random seed (default: 42)\n"
+        "      --first-frame PATH First-frame conditioning image\n"
+        "      --last-frame PATH  Last-frame conditioning image\n"
+        "      --guide-width W --guide-height H  Use a smaller guide grid\n"
+        "      --refine-from PATH --refine-sigma S  Partial denoise (0<S<1)\n"
+        "      --decode-av PATH   Decode AV directly\n"
+        "      --latent-out PATH  Save clean AV latents\n"
+        "      --guide-image FRAME PATH  Append image at resolved target frame\n"
+        "      --guide-clip FRAME PATH   Append timed silent clip\n"
+        "      --guide-audio FRAME PATH  Append timed audio\n"
+        "      --guide-clip-audio FRAME PATH  Append clip with embedded audio\n"
+        "      --guide-source-start N --guide-source-frames N  Set preceding guide trim\n"
+        "      --guide-audio-path PATH  Pair preceding clip guide with external audio\n"
+        "      --ref-image PATH    Append an ordered Ref2VA image\n"
+        "      --ref-image-size S  Image sizing: match (default) or max\n"
+        "      --ref-video PATH    Append video, including embedded audio\n"
+        "      --ref-silent-video PATH  Append video without its audio\n"
+        "      --ref-video-audio VIDEO AUDIO  Append video + soundtrack\n"
+        "      --ref-audio PATH    Append an ordered standalone audio clip\n"
+        "      --frames-dir PATH  Write generated frames as PPM files\n"
+        "      --show             Display a frame after every denoising step (M5)\n"
+        "      --zoom N           Terminal image zoom (default: 2 for Retina)\n"
+        "      --profile          Print per-phase Metal timing and allocation data\n"
+        "      --info             Inspect metadata/device; active adapters are snapshotted\n"
+        "  -h, --help             Show this help\n",
+        program, program, program);
+}
+
+static int parse_int(const char *value, const char *label) {
+    char *end = NULL;
+    errno = 0;
+    long parsed = strtol(value, &end, 10);
+    if (errno || !end || *end || parsed < 0 || parsed > INT32_MAX) {
+        fprintf(stderr, "h3: invalid %s: %s\n", label, value);
+        exit(2);
+    }
+    return (int)parsed;
+}
+
+static float parse_shift(const char *value) {
+    char *end = NULL;
+    errno = 0;
+    float shift = strtof(value, &end);
+    if (errno || end == value || *end || !isfinite(shift) || shift <= 0.0f) {
+        fprintf(stderr, "h3: shift must be finite and positive: %s\n", value);
+        exit(2);
+    }
+    return shift;
+}
+
+static int frames_from_seconds(const char *value) {
+    char *end = NULL;
+    errno = 0;
+    double seconds = strtod(value, &end);
+    double frames = seconds * (double)H3_FPS;
+    if (errno || !end || *end || !isfinite(seconds) || seconds <= 0.0 ||
+        !isfinite(frames) || frames > (double)INT32_MAX) {
+        fprintf(stderr, "h3: invalid seconds: %s\n", value);
+        exit(2);
+    }
+    long long rounded = llround(frames);
+    if (rounded < 1 || rounded > INT32_MAX) {
+        fprintf(stderr, "h3: invalid seconds: %s\n", value);
+        exit(2);
+    }
+    return (int)rounded;
+}
+
+static uint64_t parse_u64(const char *value, const char *label) {
+    char *end = NULL;
+    errno = 0;
+    unsigned long long parsed = strtoull(value, &end, 10);
+    if (errno || !end || *end) {
+        fprintf(stderr, "h3: invalid %s: %s\n", label, value);
+        exit(2);
+    }
+    return (uint64_t)parsed;
+}
+
+static h3_reference *append_reference(h3_reference references[12],
+                                      size_t *count) {
+    if (*count >= 12) {
+        fprintf(stderr, "h3: Ref2VA supports at most 12 references\n");
+        exit(2);
+    }
+    h3_reference *reference = &references[(*count)++];
+    memset(reference, 0, sizeof(*reference));
+    return reference;
+}
+
+static double gib(uint64_t bytes) {
+    return (double)bytes / (1024.0 * 1024.0 * 1024.0);
+}
+
+static void print_component(const char *label, const h3_component_info *item) {
+    printf("  %-18s %2zu files  %4zu tensors  %7.3f GiB\n",
+           label, item->files, item->tensors, gib(item->tensor_bytes));
+}
+
+static void print_info(const h3_ctx *ctx) {
+    const h3_device_info *device = h3_device(ctx);
+    const h3_model_info *model = h3_model(ctx);
+    printf("h3-metal %s\n", H3_VERSION);
+    printf("Device: %s (%s)\n", device->name, device->architecture);
+    printf("  physical memory       %.1f GiB\n", gib(device->physical_memory));
+    printf("  recommended GPU set   %.1f GiB\n", gib(device->recommended_working_set));
+    printf("  max Metal buffer      %.1f GiB\n", gib(device->max_buffer_length));
+    printf("  Apple GPU family      %d\n", device->apple_gpu_family);
+    printf("  Metal 4               %s\n", device->metal4 ? "yes" : "no");
+    printf("  unified memory        %s\n", device->unified_memory ? "yes" : "no");
+    printf("Native checkpoint inventory (header-only):\n");
+    print_component("Qwen3-VL encoder", &model->text_encoder);
+    print_component("FL2VA DiT", &model->fl2va_transformer);
+    print_component("Ref2VA DiT", &model->ref2va_transformer);
+    print_component("video VAE", &model->video_vae);
+    print_component("audio VAE", &model->audio_vae);
+}
+
+typedef struct {
+    char phase[64];
+    int active;
+    int completed;
+    int total;
+    h3_terminal_protocol terminal;
+    int display_failed;
+    const char *frames_dir;
+    int frame_write_failed;
+} cli_state;
+
+static int cli_progress(const char *phase, int completed, int total,
+                        void *opaque) {
+    cli_state *state = opaque;
+    if (!strcmp(state->phase, phase) && state->completed == completed &&
+        state->total == total) return 0;
+    if (strcmp(state->phase, phase)) {
+        if (state->active) fputc('\n', stderr);
+        snprintf(state->phase, sizeof(state->phase), "%s", phase);
+    }
+    state->completed = completed;
+    state->total = total;
+    state->active = completed < total;
+    timeline(phase, completed, total);
+    fprintf(stderr, "\r%-25s %4d/%-4d", phase, completed, total);
+    if (!state->active) fputc('\n', stderr);
+    fflush(stderr);
+    return 0;
+}
+
+static int cli_frame(const h3_frame *frame, void *opaque) {
+    cli_state *state = opaque;
+    int preview = frame->denoise_step >= 0;
+    if (!preview && state->frames_dir && !state->frame_write_failed) {
+        char path[1024];
+        int length = snprintf(path, sizeof(path), "%s/frame-%04d.ppm",
+                              state->frames_dir, frame->frame_index);
+        FILE *output = length > 0 && (size_t)length < sizeof(path) ?
+            fopen(path, "wb") : NULL;
+        if (!output ||
+            fprintf(output, "P6\n%d %d\n255\n", frame->width,
+                    frame->height) < 0) {
+            fprintf(stderr, "h3: cannot write frame %d to %s\n",
+                    frame->frame_index, state->frames_dir);
+            if (output) fclose(output);
+            state->frame_write_failed = 1;
+        } else {
+            size_t row_bytes = (size_t)frame->width * 3;
+            for (int row = 0; row < frame->height; row++) {
+                if (fwrite(frame->rgb + (size_t)row * frame->stride, 1,
+                           row_bytes, output) != row_bytes) {
+                    state->frame_write_failed = 1;
+                    break;
+                }
+            }
+            if (fclose(output) != 0) state->frame_write_failed = 1;
+            if (state->frame_write_failed)
+                fprintf(stderr, "h3: incomplete frame %d in %s\n",
+                        frame->frame_index, state->frames_dir);
+        }
+    }
+    if (state->frame_write_failed) return 1;
+    if (state->display_failed || state->terminal == H3_TERM_NONE) return 0;
+    if (state->active) {
+        fputc('\n', stderr);
+        state->active = 0;
+    }
+    if (preview)
+        fprintf(stderr,
+                "h3: denoise preview %d/%d, video frame %d/%d via %s\n",
+                frame->denoise_step + 1, frame->denoise_steps,
+                frame->frame_index + 1, frame->frame_count,
+                h3_terminal_protocol_name(state->terminal));
+    else
+        fprintf(stderr, "h3: frame %d/%d via %s\n", frame->frame_index + 1,
+                frame->frame_count,
+                h3_terminal_protocol_name(state->terminal));
+    char error[256];
+    if (!h3_terminal_display_rgb24(state->terminal, frame->rgb,
+                                   frame->width, frame->height, frame->stride,
+                                   error, sizeof(error))) {
+        fprintf(stderr, "h3: terminal display disabled: %s\n", error);
+        state->display_failed = 1;
+    }
+    return 0;
+}
+
+int main(int argc, char **argv) {
+    if (argc == 2 && !strcmp(argv[1], "--capabilities-json"))
+        return h3_cli_capabilities();
+    if (argc == 3 && !strcmp(argv[1], "--manifest"))
+        return h3_cli_manifest(argv[2]);
+    if (argc == 6 && !strcmp(argv[1], "--schedule-json"))
+        return h3_cli_schedule(argv[2], argv[3], argv[4], argv[5]);
+    if (atexit(free_cli_loras) != 0) return 1;
+    size_t lora_count = 0, lora_capacity = 0;
+    enum { OPT_WIDTH = 1000, OPT_HEIGHT, OPT_RENDER_WIDTH, OPT_RENDER_HEIGHT,
+           OPT_FRAMES, OPT_SECONDS, OPT_STEPS, OPT_REUSE,
+           OPT_LAYERS,
+           OPT_CORE_REUSE,
+           OPT_TOKEN_REDUCTION,
+           OPT_SSD_STREAMING,
+           OPT_USE_INT8_ROW_FC2,
+           OPT_USE_REFERENCE_ROPE,
+           OPT_USE_SLOWER_BF16_MLP,
+           OPT_USE_SLOWER_BF16_QKV,
+           OPT_USE_SLOWER_BF16_ATTENTION_OUTPUT,
+           OPT_USE_SLOWER_ROW_MAJOR_ATTENTION_OUTPUT,
+           OPT_USE_SLOWER_UNFUSED_INT8_INPUTS,
+           OPT_USE_SLOWER_UNFUSED_QKV_ROPE,
+           OPT_USE_SLOWER_SCALAR_QKV_RMS,
+           OPT_USE_SLOWER_UNCACHED_INT8_SCALES,
+           OPT_USE_SLOWER_DYNAMIC_FC1_K,
+           OPT_USE_SLOWER_GROUPED_QUANTIZER,
+           OPT_SEED,
+           OPT_FIRST, OPT_LAST, OPT_REF_IMAGE, OPT_REF_IMAGE_SIZE,
+           OPT_REF_VIDEO, OPT_REF_SILENT_VIDEO, OPT_REF_VIDEO_AUDIO,
+           OPT_REF_AUDIO, OPT_FRAMES_DIR, OPT_SHOW, OPT_ZOOM,
+           OPT_PROFILE, OPT_INFO, OPT_LORA, OPT_LORA_MODEL, OPT_SAMPLER,
+           OPT_SCHEDULER, OPT_VIDEO_SHIFT, OPT_AUDIO_SHIFT,
+           OPT_GUIDE_IMAGE, OPT_GUIDE_CLIP, OPT_GUIDE_AUDIO, OPT_GUIDE_CLIP_AUDIO,
+           OPT_GUIDE_SOURCE_START, OPT_GUIDE_SOURCE_FRAMES, OPT_GUIDE_AUDIO_PATH, OPT_LATENT_OUT, OPT_REFINE_FROM, OPT_REFINE_SIGMA, OPT_DECODE_AV, OPT_GUIDE_WIDTH, OPT_GUIDE_HEIGHT };
+    static const struct option options[] = {
+        {"guide-width", required_argument, NULL, OPT_GUIDE_WIDTH},
+        {"guide-height", required_argument, NULL, OPT_GUIDE_HEIGHT},
+        {"refine-from", required_argument, NULL, OPT_REFINE_FROM},
+        {"refine-sigma", required_argument, NULL, OPT_REFINE_SIGMA},
+        {"decode-av", required_argument, NULL, OPT_DECODE_AV},
+        {"latent-out", required_argument, NULL, OPT_LATENT_OUT},
+        {"guide-image", required_argument, NULL, OPT_GUIDE_IMAGE},
+        {"guide-clip", required_argument, NULL, OPT_GUIDE_CLIP},
+        {"guide-audio", required_argument, NULL, OPT_GUIDE_AUDIO},
+        {"guide-clip-audio", required_argument, NULL, OPT_GUIDE_CLIP_AUDIO},
+        {"guide-source-start", required_argument, NULL, OPT_GUIDE_SOURCE_START},
+        {"guide-source-frames", required_argument, NULL, OPT_GUIDE_SOURCE_FRAMES},
+        {"guide-audio-path", required_argument, NULL, OPT_GUIDE_AUDIO_PATH},
+        {"model-dir", required_argument, NULL, 'd'},
+        {"prompt", required_argument, NULL, 'p'},
+        {"output", required_argument, NULL, 'o'},
+        {"width", required_argument, NULL, OPT_WIDTH},
+        {"height", required_argument, NULL, OPT_HEIGHT},
+        {"render-width", required_argument, NULL, OPT_RENDER_WIDTH},
+        {"render-height", required_argument, NULL, OPT_RENDER_HEIGHT},
+        {"frames", required_argument, NULL, OPT_FRAMES},
+        {"seconds", required_argument, NULL, OPT_SECONDS},
+        {"steps", required_argument, NULL, OPT_STEPS},
+        {"reuse", required_argument, NULL, OPT_REUSE},
+        {"layers", required_argument, NULL, OPT_LAYERS},
+        {"core-reuse", required_argument, NULL, OPT_CORE_REUSE},
+        {"token-reduction", no_argument, NULL, OPT_TOKEN_REDUCTION},
+        {"ssd-streaming", no_argument, NULL, OPT_SSD_STREAMING},
+        {"lora", required_argument, NULL, OPT_LORA},
+        {"lora-model", required_argument, NULL, OPT_LORA_MODEL},
+        {"sampler", required_argument, NULL, OPT_SAMPLER},
+        {"scheduler", required_argument, NULL, OPT_SCHEDULER},
+        {"video-shift", required_argument, NULL, OPT_VIDEO_SHIFT},
+        {"audio-shift", required_argument, NULL, OPT_AUDIO_SHIFT},
+        {"use-int8-row-fc2", no_argument, NULL, OPT_USE_INT8_ROW_FC2},
+        {"use-reference-rope", no_argument, NULL, OPT_USE_REFERENCE_ROPE},
+        {"use-slower-bf16-mlp", no_argument, NULL,
+         OPT_USE_SLOWER_BF16_MLP},
+        {"use-slower-bf16-qkv", no_argument, NULL,
+         OPT_USE_SLOWER_BF16_QKV},
+        {"use-slower-bf16-attention-output", no_argument, NULL,
+         OPT_USE_SLOWER_BF16_ATTENTION_OUTPUT},
+        {"use-slower-row-major-attention-output", no_argument, NULL,
+         OPT_USE_SLOWER_ROW_MAJOR_ATTENTION_OUTPUT},
+        {"use-slower-unfused-int8-inputs", no_argument, NULL,
+         OPT_USE_SLOWER_UNFUSED_INT8_INPUTS},
+        {"use-slower-unfused-qkv-rope", no_argument, NULL,
+         OPT_USE_SLOWER_UNFUSED_QKV_ROPE},
+        {"use-slower-scalar-qkv-rms", no_argument, NULL,
+         OPT_USE_SLOWER_SCALAR_QKV_RMS},
+        {"use-slower-uncached-int8-scales", no_argument, NULL,
+         OPT_USE_SLOWER_UNCACHED_INT8_SCALES},
+        {"use-slower-dynamic-fc1-k", no_argument, NULL,
+         OPT_USE_SLOWER_DYNAMIC_FC1_K},
+        {"use-slower-grouped-quantizer", no_argument, NULL,
+         OPT_USE_SLOWER_GROUPED_QUANTIZER},
+        {"seed", required_argument, NULL, OPT_SEED},
+        {"first-frame", required_argument, NULL, OPT_FIRST},
+        {"last-frame", required_argument, NULL, OPT_LAST},
+        {"ref-image", required_argument, NULL, OPT_REF_IMAGE},
+        {"ref-image-size", required_argument, NULL, OPT_REF_IMAGE_SIZE},
+        {"ref-video", required_argument, NULL, OPT_REF_VIDEO},
+        {"ref-silent-video", required_argument, NULL, OPT_REF_SILENT_VIDEO},
+        {"ref-video-audio", required_argument, NULL, OPT_REF_VIDEO_AUDIO},
+        {"ref-audio", required_argument, NULL, OPT_REF_AUDIO},
+        {"frames-dir", required_argument, NULL, OPT_FRAMES_DIR},
+        {"show", no_argument, NULL, OPT_SHOW},
+        {"zoom", required_argument, NULL, OPT_ZOOM},
+        {"profile", no_argument, NULL, OPT_PROFILE},
+        {"info", no_argument, NULL, OPT_INFO},
+        {"help", no_argument, NULL, 'h'},
+        {NULL, 0, NULL, 0}
+    };
+    const char *model_dir = NULL;
+    const char *prompt = NULL;
+    const char *output = "outputs/h3.mp4";
+    h3_params params = H3_PARAMS_DEFAULT;
+    h3_lora_model lora_target = H3_LORA_FL2VA;
+    h3_reference references[12];
+    size_t reference_count = 0;
+    h3_guide guides[H3_MAX_GUIDES];
+    size_t guide_count = 0;
+    cli_state cli = {{0}, 0, -1, -1, H3_TERM_NONE, 0, NULL, 0};
+    int show = 0;
+    int profile = 0;
+    int info = 0;
+    int frames_given = 0;
+    int seconds_given = 0;
+    int seed_given = 0;
+    int decode_av = 0;
+    int option;
+    while ((option = getopt_long(argc, argv, "d:p:o:h", options, NULL)) != -1) {
+        switch (option) {
+            case OPT_GUIDE_WIDTH: params.guide_width = parse_int(optarg,"guide width"); break;
+            case OPT_GUIDE_HEIGHT: params.guide_height = parse_int(optarg,"guide height"); break;
+            case OPT_REFINE_FROM: case OPT_DECODE_AV:
+                if (params.initial_latent_path || !*optarg) {
+                    fprintf(stderr,"h3: select one initial AV source\n"); return 2;
+                }
+                params.initial_latent_path = optarg;
+                decode_av = option == OPT_DECODE_AV;
+                break;
+            case OPT_REFINE_SIGMA:
+                params.refine_sigma = parse_shift(optarg);
+                break;
+            case OPT_LATENT_OUT: {
+                struct stat st;
+                if (!*optarg || !lstat(optarg, &st) || errno != ENOENT) {
+                    fprintf(stderr, "h3: --latent-out must be a new path\n"); return 2;
+                }
+                params.latent_output_path = optarg;
+                break;
+            }
+            case OPT_GUIDE_IMAGE: case OPT_GUIDE_CLIP: case OPT_GUIDE_AUDIO: case OPT_GUIDE_CLIP_AUDIO:
+                if(guide_count>=H3_MAX_GUIDES || optind>=argc) { fprintf(stderr,"h3: guide requires FRAME PATH (maximum 64 guides)\n");return 2; }
+                guides[guide_count++]=(h3_guide){.kind=(h3_guide_kind)(option-OPT_GUIDE_IMAGE),.frame_index=parse_int(optarg,"guide frame"),.path=argv[optind++],.include_embedded_audio=option==OPT_GUIDE_CLIP_AUDIO};
+                break;
+            case OPT_GUIDE_SOURCE_START: case OPT_GUIDE_SOURCE_FRAMES:
+                if(!guide_count) {fprintf(stderr,"h3: guide modifier requires a preceding guide\n");return 2;}
+                if(option==OPT_GUIDE_SOURCE_START) guides[guide_count-1].source_start_frame=parse_int(optarg,"guide source start");
+                else guides[guide_count-1].source_frames=parse_int(optarg,"guide source frames");
+                break;
+            case OPT_GUIDE_AUDIO_PATH:
+                if(!guide_count) {fprintf(stderr,"h3: guide modifier requires a preceding guide\n");return 2;}
+                if(guides[guide_count-1].kind!=H3_GUIDE_CLIP && guides[guide_count-1].kind!=H3_GUIDE_CLIP_AUDIO) {fprintf(stderr,"h3: --guide-audio-path requires a preceding clip guide\n");return 2;}
+                guides[guide_count-1].kind=H3_GUIDE_CLIP_AUDIO;
+                guides[guide_count-1].audio_path=optarg;
+                guides[guide_count-1].include_embedded_audio=0;
+                break;
+            case OPT_VIDEO_SHIFT: params.video_shift = parse_shift(optarg); break;
+            case OPT_AUDIO_SHIFT: params.audio_shift = parse_shift(optarg); break;
+            case OPT_SAMPLER:
+            {
+                int kind = h3_sampler_parse(optarg);
+                if (kind < 0) { fprintf(stderr, "h3: unknown sampler: %s\n", optarg); return 2; }
+                params.sampler = kind;
+            }
+                break;
+            case OPT_SCHEDULER:
+            {
+                int kind = h3_scheduler_parse(optarg);
+                if (kind < 0) { fprintf(stderr, "h3: unknown scheduler: %s\n", optarg); return 2; }
+                params.scheduler = kind;
+            }
+                break;
+            case OPT_LORA_MODEL:
+                if (!strcmp(optarg, "fl2va")) lora_target = H3_LORA_FL2VA;
+                else if (!strcmp(optarg, "ref2va")) lora_target = H3_LORA_REF2VA;
+                else { fprintf(stderr, "h3: unknown LoRA target: %s\n", optarg); return 2; }
+                break;
+            case OPT_LORA: {
+                if (optind >= argc) {
+                    fprintf(stderr, "h3: --lora requires PATH STRENGTH\n");
+                    return 2;
+                }
+                const char *value = argv[optind++];
+                char *end = NULL;
+                errno = 0;
+                float strength = strtof(value, &end);
+                if (errno || end == value || *end || !isfinite(strength) ||
+                    strspn(value, "+-0123456789.eE") != strlen(value)) {
+                    fprintf(stderr, "h3: invalid LoRA strength: %s\n", value);
+                    return 2;
+                }
+                if (lora_count >= SIZE_MAX / sizeof(*cli_loras)) {
+                    fprintf(stderr, "h3: too many LoRA specifications\n");
+                    return 2;
+                }
+                if (lora_count == lora_capacity) {
+                    size_t max_count = SIZE_MAX / sizeof(*cli_loras);
+                    size_t capacity = lora_capacity ?
+                        (lora_capacity > max_count / 2 ? max_count :
+                         lora_capacity * 2) : 4;
+                    h3_lora_spec *grown = realloc(cli_loras,
+                        capacity * sizeof(*cli_loras));
+                    if (!grown) {
+                        fprintf(stderr, "h3: out of memory collecting LoRAs\n");
+                        return 1;
+                    }
+                    cli_loras = grown;
+                    lora_capacity = capacity;
+                }
+                cli_loras[lora_count++] = (h3_lora_spec){optarg, strength};
+                if (strength == 0.0f)
+                    fprintf(stderr, "h3: LoRA disabled (zero strength): %s\n", optarg);
+                break;
+            }
+            case 'd': model_dir = optarg; break;
+            case 'p': prompt = optarg; break;
+            case 'o': output = optarg; break;
+            case 'h': usage(argv[0]); return 0;
+            case OPT_WIDTH: params.width = parse_int(optarg, "width"); break;
+            case OPT_HEIGHT: params.height = parse_int(optarg, "height"); break;
+            case OPT_RENDER_WIDTH:
+                params.render_width = parse_int(optarg, "render width");
+                break;
+            case OPT_RENDER_HEIGHT:
+                params.render_height = parse_int(optarg, "render height");
+                break;
+            case OPT_FRAMES:
+                params.frames = parse_int(optarg, "frames");
+                frames_given = 1;
+                break;
+            case OPT_SECONDS:
+                params.frames = frames_from_seconds(optarg);
+                seconds_given = 1;
+                break;
+            case OPT_STEPS: params.steps = parse_int(optarg, "steps"); break;
+            case OPT_REUSE:
+                params.denoise_reuse = parse_int(optarg, "reuse");
+                break;
+            case OPT_LAYERS:
+                params.dit_layers = parse_int(optarg, "layers");
+                break;
+            case OPT_CORE_REUSE:
+                params.core_reuse = parse_int(optarg, "core reuse");
+                break;
+            case OPT_TOKEN_REDUCTION: params.token_reduction = 1; break;
+            case OPT_SSD_STREAMING: params.ssd_streaming = 1; break;
+            case OPT_USE_INT8_ROW_FC2:
+                params.use_int8_row_fc2 = 1;
+                break;
+            case OPT_USE_REFERENCE_ROPE:
+                params.use_reference_rope = 1;
+                break;
+            case OPT_USE_SLOWER_BF16_MLP:
+                params.use_slower_bf16_mlp = 1;
+                break;
+            case OPT_USE_SLOWER_BF16_QKV:
+                params.use_slower_bf16_qkv = 1;
+                break;
+            case OPT_USE_SLOWER_BF16_ATTENTION_OUTPUT:
+                params.use_slower_bf16_attention_output = 1;
+                break;
+            case OPT_USE_SLOWER_ROW_MAJOR_ATTENTION_OUTPUT:
+                params.use_slower_row_major_attention_output = 1;
+                break;
+            case OPT_USE_SLOWER_UNFUSED_INT8_INPUTS:
+                params.use_slower_unfused_int8_inputs = 1;
+                break;
+            case OPT_USE_SLOWER_UNFUSED_QKV_ROPE:
+                params.use_slower_unfused_qkv_rope = 1;
+                break;
+            case OPT_USE_SLOWER_SCALAR_QKV_RMS:
+                params.use_slower_scalar_qkv_rms = 1;
+                break;
+            case OPT_USE_SLOWER_UNCACHED_INT8_SCALES:
+                params.use_slower_uncached_int8_scales = 1;
+                break;
+            case OPT_USE_SLOWER_DYNAMIC_FC1_K:
+                params.use_slower_dynamic_fc1_k = 1;
+                break;
+            case OPT_USE_SLOWER_GROUPED_QUANTIZER:
+                params.use_slower_grouped_quantizer = 1;
+                break;
+            case OPT_SEED:
+                params.seed = parse_u64(optarg, "seed");
+                seed_given = 1;
+                break;
+            case OPT_FIRST: params.first_frame = optarg; break;
+            case OPT_LAST: params.last_frame = optarg; break;
+            case OPT_REF_IMAGE: {
+                h3_reference *reference = append_reference(
+                    references, &reference_count);
+                reference->kind = H3_REFERENCE_IMAGE;
+                reference->path = optarg;
+                break;
+            }
+            case OPT_REF_IMAGE_SIZE:
+                if (!strcmp(optarg, "match"))
+                    params.reference_image_size = H3_REFERENCE_IMAGE_MATCH;
+                else if (!strcmp(optarg, "max"))
+                    params.reference_image_size = H3_REFERENCE_IMAGE_MAX;
+                else {
+                    fprintf(stderr,
+                        "h3: --ref-image-size must be match or max\n");
+                    return 2;
+                }
+                break;
+            case OPT_REF_VIDEO: {
+                h3_reference *reference = append_reference(
+                    references, &reference_count);
+                reference->kind = H3_REFERENCE_VIDEO;
+                reference->path = optarg;
+                reference->include_embedded_audio = 1;
+                break;
+            }
+            case OPT_REF_SILENT_VIDEO: {
+                h3_reference *reference = append_reference(
+                    references, &reference_count);
+                reference->kind = H3_REFERENCE_VIDEO;
+                reference->path = optarg;
+                reference->include_embedded_audio = 0;
+                break;
+            }
+            case OPT_REF_VIDEO_AUDIO: {
+                if (optind >= argc) {
+                    fprintf(stderr,
+                        "h3: --ref-video-audio requires VIDEO and AUDIO\n");
+                    return 2;
+                }
+                h3_reference *reference = append_reference(
+                    references, &reference_count);
+                reference->kind = H3_REFERENCE_VIDEO_AUDIO;
+                reference->path = optarg;
+                reference->audio_path = argv[optind++];
+                break;
+            }
+            case OPT_REF_AUDIO: {
+                h3_reference *reference = append_reference(
+                    references, &reference_count);
+                reference->kind = H3_REFERENCE_AUDIO;
+                reference->path = optarg;
+                break;
+            }
+            case OPT_FRAMES_DIR: cli.frames_dir = optarg; break;
+            case OPT_SHOW: show = 1; break;
+            case OPT_ZOOM:
+                if (!h3_terminal_set_zoom(parse_int(optarg, "zoom"))) {
+                    fprintf(stderr, "h3: --zoom must be at least 1\n");
+                    return 2;
+                }
+                break;
+            case OPT_PROFILE: profile = 1; break;
+            case OPT_INFO: info = 1; break;
+            default: usage(argv[0]); return 2;
+        }
+    }
+    if (!model_dir) {
+        usage(argv[0]);
+        return 2;
+    }
+    if (frames_given && seconds_given) {
+        fprintf(stderr, "h3: --seconds and --frames are mutually exclusive\n");
+        return 2;
+    }
+    if ((params.initial_latent_path || params.refine_sigma != 0.0f) &&
+        (!prompt || !params.initial_latent_path || params.scheduler != H3_SCHEDULER_SIMPLE ||
+         (decode_av ? params.refine_sigma != 0 : !(params.refine_sigma > 0 && params.refine_sigma < 1)))) {
+        fprintf(stderr, "h3: use --scheduler simple and either --decode-av PATH or --refine-from PATH --refine-sigma S (0<S<1)\n"); return 2;
+    }
+    if (decode_av) params.start_transition = params.steps;
+    int active_loras = 0;
+    for (size_t i = 0; i < lora_count; i++)
+        active_loras |= cli_loras[i].strength != 0.0f;
+    if ((params.scheduler == H3_SCHEDULER_SERVING && params.sampler != H3_SAMPLER_EULER) ||
+        (params.scheduler != H3_SCHEDULER_SERVING &&
+         (params.denoise_reuse != 1 || params.core_reuse != 1 || params.token_reduction ||
+          params.dit_layers != H3_DEFAULT_DIT_LAYERS || params.render_width || params.render_height))) {
+        fprintf(stderr, "h3: serving requires Euler; explicit schedulers require full canvas, 50 blocks, no token reduction, reuse/core-reuse 1\n");
+        return 2;
+    }
+    if (active_loras && (params.ssd_streaming ||
+        (prompt && ((reference_count != 0) != (lora_target == H3_LORA_REF2VA))))) {
+        fprintf(stderr, "h3: active LoRA target must match request mode and cannot use SSD streaming\n");
+        return 2;
+    }
+    if (prompt && params.steps >= 2 && params.steps <= 7 &&
+        params.denoise_reuse > 1) {
+        fprintf(stderr,
+            "h3: warning: --reuse with only %d denoising steps leaves very "
+            "few fresh model evaluations\n", params.steps);
+    }
+    params.references = references;
+    params.reference_count = reference_count;
+    params.guides = guides;
+    params.guide_count = guide_count;
+    if (cli.frames_dir && mkdir(cli.frames_dir, 0755) != 0 &&
+        errno != EEXIST) {
+        fprintf(stderr, "h3: cannot create frames directory %s: %s\n",
+                cli.frames_dir, strerror(errno));
+        return 1;
+    }
+    if (profile) setenv("H3_PROFILE", "1", 1);
+    timeline("open", 0, 1);
+    h3_ctx *ctx = h3_load_dir(model_dir, cli_loras, lora_count, lora_target);
+    timeline("open", 1, 1);
+    free_cli_loras();
+    if (!ctx) {
+        fprintf(stderr, "h3: %s\n", h3_last_error(NULL));
+        return 1;
+    }
+    if (ctx->loras) h3_lora_stack_report(ctx->loras, stderr);
+    if (info) print_info(ctx);
+    if (prompt) {
+        params.output_path = output;
+        params.on_progress = cli_progress;
+        params.callback_opaque = &cli;
+        if (cli.frames_dir) params.on_frame = cli_frame;
+        if (show) {
+            cli.terminal = h3_terminal_detect();
+            if (cli.terminal == H3_TERM_NONE) {
+                fprintf(stderr, "h3: warning: --show needs Kitty, Ghostty, "
+                        "iTerm2, WezTerm, or Konsole\n");
+            } else {
+                fprintf(stderr, "h3: graphical output uses %s\n",
+                        h3_terminal_protocol_name(cli.terminal));
+                params.on_frame = cli_frame;
+                params.preview_denoise = 1;
+            }
+        }
+        const char *warm = getenv("H3_WARM_OUTPUT");
+        if (warm && *warm) {
+            struct stat st;
+            if (!output || !strcmp(output, warm) || !stat(warm, &st) || errno != ENOENT) {
+                fprintf(stderr, "h3: warm run needs a distinct unused output path\n");
+                h3_free(ctx);
+                return 2;
+            }
+            h3_cache_set_enabled(ctx, 1);
+        }
+        timeline("cold", 0, 1);
+        h3_result *result = h3_generate(ctx, prompt, &params);
+        if (!result) {
+            if (cli.active) fputc('\n', stderr);
+            fprintf(stderr, "h3: %s\n", h3_last_error(ctx));
+            h3_free(ctx);
+            return 1;
+        }
+        h3_result_free(result);
+        timeline("cold", 1, 1);
+        if (warm && *warm) {
+            params.output_path = warm;
+            timeline("warm", 0, 1);
+            result = h3_generate(ctx, prompt, &params);
+            if (!result) {
+                fprintf(stderr, "h3: warm run failed: %s\n", h3_last_error(ctx));
+                h3_free(ctx);
+                return 1;
+            }
+            h3_result_free(result);
+            timeline("warm", 1, 1);
+            fprintf(stderr, "h3: wrote %s\n", warm);
+        }
+        if (output && *output) fprintf(stderr, "h3: wrote %s\n", output);
+        if (cli.frames_dir)
+            fprintf(stderr, "h3: wrote frames to %s\n", cli.frames_dir);
+    } else if (!info) {
+        int cli_status = h3_cli_run(ctx, model_dir, &params, show, seed_given);
+        h3_free(ctx);
+        return cli_status;
+    }
+    h3_free(ctx);
+    return 0;
+}

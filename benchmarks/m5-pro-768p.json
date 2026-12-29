@@ -1,0 +1,102 @@
+{
+  "device": "M5 Pro 16 GPU cores, 48 GiB, Metal 4",
+  "scope": "One completed CLI render per build before plugin consolidation. Single-pass, two reference images. MPS is the original INT8 adaptation. Preview4 uses approximate NAX attention and memory optimizations. This comparison does not isolate a single kernel.",
+  "measurement": "External wall time. Phase times use the native monotonic clock. Peak is the native process task_vm_info ledger footprint. Swap growth is the peak above the starting system swap reading. GPU utilization is sampled system-wide during denoising.",
+  "parameters": {
+    "width": 1344,
+    "height": 768,
+    "frames": 243,
+    "seed": 42,
+    "steps": 8,
+    "sampler": "res_multistep",
+    "scheduler": "simple",
+    "video_shift": 12.0,
+    "audio_shift": 3.0,
+    "vae_precision": "bf16",
+    "turbo_weight": 1.0,
+    "fps": 24,
+    "source": "https://huggingface.co/DataifyResearch/Minimax-h3_Singularity_V3/tree/6a071b1cab44c5ace5b611644673683005d42653/assets/cases/01",
+    "reference_sha256": [
+      "f4fa619e5956eba905a47c8ef2233262793dea3eff28e03bf1a7fe4dd5fef315",
+      "c4ef5fcd441da172a401ac7b09e29d7856f15483034f79063aa97802c6ed8301"
+    ],
+    "config_sha256": "ec3fdd99e7d011b1121790b88e7c860e4f0357cf9d3c6595b9eeea4c89a402cb",
+    "prompt_sha256": "795d2af5852e64522ff8ad98d6585aec66f8129d15573000a4b7d207760abff6",
+    "checkpoint_sha256": "3aa181e678330a715906865a68e6189fcc1202498092e9b98fe2e7eec095230c",
+    "turbo_8step_sha256": "6a56f41ab4229c9dd845b9501bbd475ee57e112d846cf2e819d534a1ae928c5a"
+  },
+  "output_streams": [
+    {
+      "codec_name": "h264",
+      "width": 1344,
+      "height": 768,
+      "r_frame_rate": "24/1",
+      "duration": "10.125000",
+      "nb_frames": "243"
+    },
+    {
+      "codec_name": "aac",
+      "sample_rate": "32000",
+      "channels": 2,
+      "r_frame_rate": "0/0",
+      "duration": "10.125000",
+      "nb_frames": "318"
+    }
+  ],
+  "runs": {
+    "mps": {
+      "context_open_seconds": 1.2702,
+      "dit_prepare_including_lora_seconds": 51.3621,
+      "denoise_seconds": 4342.5509,
+      "step_seconds": [
+        537.8881,
+        542.4558,
+        544.2184,
+        544.0284,
+        543.3676,
+        543.5049,
+        543.4796,
+        543.608
+      ],
+      "audio_decode_with_load_seconds": 1.0527,
+      "video_decode_with_load_seconds": 209.8885,
+      "ffmpeg_seconds": 0.8854,
+      "peak_footprint_gib": 34.728,
+      "mean_step_seconds": 542.81885,
+      "wall_seconds": 4657.56,
+      "gpu_denoise_mean_percent": 99.87,
+      "swap_peak_growth_gib": 4.1733,
+      "output_sha256": "5a8e4c8b676d8776aa2a40311fc6a05e994aafa255754d2fc9136fa7d2374568",
+      "warnings": [
+        "Failed to import MPS module"
+      ]
+    },
+    "preview4": {
+      "context_open_seconds": 1.365,
+      "dit_prepare_including_lora_seconds": 51.5362,
+      "denoise_seconds": 2273.9021,
+      "step_seconds": [
+        286.108,
+        284.2137,
+        283.9067,
+        284.2007,
+        284.1752,
+        283.129,
+        284.0825,
+        284.0863
+      ],
+      "audio_decode_with_load_seconds": 1.0312,
+      "video_decode_with_load_seconds": 213.9358,
+      "ffmpeg_seconds": 0.9824,
+      "peak_footprint_gib": 29.619,
+      "mean_step_seconds": 284.237763,
+      "wall_seconds": 2593.63,
+      "gpu_denoise_mean_percent": 99.87,
+      "swap_peak_growth_gib": 0.0,
+      "output_sha256": "bc4cd08a5708d5542628c47733aa1d101c33a34d7f5821d5f43811b8ea2f3100",
+      "warnings": [
+        "Failed to import MPS module"
+      ]
+    }
+  }
+}

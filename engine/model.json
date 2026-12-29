@@ -1,0 +1,22 @@
+{
+  "prompt": "A red fox turns its head toward the camera in a snowy pine forest. Its ears twitch and snowflakes drift past. A soft winter breeze rustles the branches. Cinematic wildlife photography.",
+  "width": 768,
+  "height": 448,
+  "frames": 56,
+  "steps": 20,
+  "seed": 42,
+  "reference": null,
+  "turbo": "off",
+  "loras": [],
+  "turbo_models": {
+    "4": "models/loras/minimax_h3_ref2v_turbo_4step_v1.0_768p_comfyui_bf16.safetensors",
+    "8": "models/loras/minimax_h3_ref2v_turbo_8step_v1.0_768p_comfyui_bf16.safetensors"
+  },
+  "turbo_weight": 1.0,
+  "video_shift": 12.0,
+  "audio_shift": 3.0,
+  "vae_precision": "bf16",
+  "sampler": "res_multistep",
+  "scheduler": "simple",
+  "model_dir": "models"
+}

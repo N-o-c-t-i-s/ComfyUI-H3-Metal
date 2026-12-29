@@ -1,0 +1,529 @@
+{
+  "H3NaturalFirstPass": {
+    "display_name": "H3 Metal · 可续跑首轮",
+    "description": "优先复用已完成的首轮，生成新片时逐步保存去噪进度。中断后保持原设置，使用 reuse_or_generate 再次排队可续算。",
+    "inputs": {
+      "picture_1": {
+        "name": "参考图 1",
+        "tooltip": "动作迁移时，接入目标角色图片。提示词里用 <Picture 1> 指代。"
+      },
+      "picture_2": {
+        "name": "参考图 2"
+      },
+      "guide": {
+        "name": "动作视频",
+        "tooltip": "接入原生加载视频节点。按 24 帧每秒从片头取指定帧数。"
+      },
+      "loras": {
+        "name": "附加 LoRA"
+      },
+      "prompt": {
+        "name": "提示词"
+      },
+      "width": {
+        "name": "首轮宽度"
+      },
+      "height": {
+        "name": "首轮高度"
+      },
+      "frames": {
+        "name": "帧数",
+        "tooltip": "从 22 帧起，每次加 17。56 帧约 2.33 秒，175 帧约 7.29 秒。动作视频要足够长。"
+      },
+      "seed": {
+        "name": "随机种子"
+      },
+      "control_after_generate": {
+        "name": "生成后的种子"
+      },
+      "steps": {
+        "name": "首轮步数",
+        "tooltip": "启用 Turbo 时选 4 或 8 步。"
+      },
+      "attention": {
+        "name": "注意力模式",
+        "tooltip": "preview4 加速，mps 使用原版注意力。"
+      },
+      "turbo": {
+        "name": "启用 Turbo"
+      },
+      "turbo_strength": {
+        "name": "Turbo 强度"
+      },
+      "motion_strength": {
+        "name": "动作 LoRA 强度",
+        "tooltip": "只在连接动作视频后生效。强度设为 0 仍保留视频引导。"
+      },
+      "audio_mode": {
+        "name": "首轮声音",
+        "tooltip": "generate 生成声音，guide 用原声引导，keep_original 保留引导视频原声。"
+      },
+      "sampler": {
+        "name": "采样器"
+      },
+      "guide_encoder": {
+        "name": "引导编码",
+        "tooltip": "推荐 aligned，按 17 帧对齐并使用 M5 加速。aligned_exact 保持相同时序，使用原始浮点精度。tensor 和 exact 用于复现旧版连续编码。"
+      },
+      "storage": {
+        "name": "首轮存档",
+        "tooltip": "saved_only 只取已完成的首轮。reuse_or_generate 优先取成片，再找中断时的进度，都没有才从头生成。"
+      }
+    },
+    "outputs": {
+      "0": {
+        "name": "首轮视频"
+      },
+      "1": {
+        "name": "首轮结果"
+      }
+    }
+  },
+  "H3NaturalWide": {
+    "display_name": "H3 Metal · 整帧补采",
+    "description": "从首轮音视频潜变量生成全幅成片，同时保留可供人脸精修使用的结果。",
+    "inputs": {
+      "take": {
+        "name": "首轮结果",
+        "tooltip": "从 H3 Metal 第一轮生成的第二个输出口接入。"
+      },
+      "width": {
+        "name": "目标宽度"
+      },
+      "height": {
+        "name": "目标高度"
+      },
+      "upscale": {
+        "name": "潜变量放大",
+        "tooltip": "推荐 lbh。普通 bicubic 和 bilinear 插值可作对照，可能出现重影。"
+      },
+      "tier": {
+        "name": "锐度档位",
+        "tooltip": "仅对 lbh 放大生效。1 更接近原图，6 强调细节，过高可能放大伪影。"
+      },
+      "steps": {
+        "name": "补采步数",
+        "tooltip": "0 只放大和解码，2 适合快速补细节，3 可用于对比。"
+      },
+      "sigma": {
+        "name": "起始噪声",
+        "tooltip": "重画幅度。20 步首轮建议从 0.38 开始，0.55 会更明显地重画五官。"
+      },
+      "guide_grid": {
+        "name": "动作引导",
+        "tooltip": "source 复用首轮动作分辨率，full 按目标分辨率重新编码，off 关闭本轮视频引导和动作 LoRA。"
+      },
+      "sampler": {
+        "name": "补采采样器"
+      },
+      "audio": {
+        "name": "最终声音",
+        "tooltip": "first_pass 原样复制首轮音轨，resample 使用补采生成的声音。"
+      },
+      "extra_prompt": {
+        "name": "补充提示词",
+        "tooltip": "可选。保留原提示词，在末尾追加内容。"
+      }
+    },
+    "outputs": {
+      "0": {
+        "name": "整帧视频"
+      },
+      "1": {
+        "name": "整帧结果"
+      }
+    }
+  },
+  "H3NaturalFace": {
+    "display_name": "H3 Metal · 人脸局部补采",
+    "description": "适合单人镜头。自动找脸，从首轮潜变量截取头肩区域再运行 H3。关闭或无法可靠定位时保留整帧视频。",
+    "inputs": {
+      "take": {
+        "name": "首轮结果"
+      },
+      "enable": {
+        "name": "启用局部采样"
+      },
+      "factor": {
+        "name": "局部放大倍数",
+        "tooltip": "局部区域过大时自动缩小倍数，限制在 1344×768 总面积内。"
+      },
+      "padding": {
+        "name": "头肩留白",
+        "tooltip": "人物移动幅度较大时增加留白。默认 1。"
+      },
+      "tier": {
+        "name": "局部锐度档位"
+      },
+      "steps": {
+        "name": "局部采样步数"
+      },
+      "sigma": {
+        "name": "局部起始噪声",
+        "tooltip": "较高时更容易重画五官。"
+      }
+    },
+    "outputs": {
+      "0": {
+        "name": "五官细节"
+      }
+    }
+  },
+  "H3NaturalMix": {
+    "display_name": "H3 Metal · 融合五官",
+    "description": "只传递局部亮度细节，保留整幅构图、肤色和声音。调整强度不会重跑 H3。",
+    "inputs": {
+      "layer": {
+        "name": "整帧结果"
+      },
+      "patch": {
+        "name": "五官细节"
+      },
+      "amount": {
+        "name": "细节强度",
+        "tooltip": "先试 0.4 到 0.6。设为 0 直接返回整帧视频。要省掉局部生成的时间，请关闭上游的人脸局部补采。"
+      },
+      "region": {
+        "name": "首轮区域",
+        "tooltip": "可选。接入「保留首轮区域」，在特定时间还原细节。"
+      }
+    },
+    "outputs": {
+      "0": {
+        "name": "融合视频"
+      }
+    }
+  },
+  "H3NaturalRegion": {
+    "display_name": "H3 Metal · 保留首轮区域",
+    "description": "仅在所选帧和位置恢复首轮的画面。适合处理补采改变的五官或遮挡。换素材时请先把保留强度调为 0。",
+    "inputs": {
+      "take": {
+        "name": "首轮结果"
+      },
+      "start": {
+        "name": "起始帧",
+        "tooltip": "从第 0 帧开始计数，包含起始帧、结束帧。"
+      },
+      "end": {
+        "name": "结束帧"
+      },
+      "left": {
+        "name": "左边距",
+        "tooltip": "位置和尺寸都按最终输出视频的像素填写，使用偶数。"
+      },
+      "top": {
+        "name": "上边距"
+      },
+      "width": {
+        "name": "宽度"
+      },
+      "height": {
+        "name": "高度"
+      },
+      "feather": {
+        "name": "边缘过渡像素"
+      },
+      "fade": {
+        "name": "前后渐变帧数",
+        "tooltip": "选中区间前后各用多少帧逐渐混合，不改变总帧数。"
+      },
+      "strength": {
+        "name": "保留强度",
+        "tooltip": "0 表示完全关闭，1 表示在区域中心恢复同一时刻的首轮画面。"
+      }
+    },
+    "outputs": {
+      "0": {
+        "name": "首轮区域"
+      }
+    }
+  },
+  "H3MetalFirstPass": {
+    "display_name": "H3 Metal · 第一轮生成",
+    "description": "生成完整视频，同时保留未压缩的音视频潜变量。把首轮结果接到二次采样节点。只改单独的第二轮参数时，可以复用第一轮。",
+    "inputs": {
+      "picture_1": {
+        "name": "参考图 1",
+        "tooltip": "动作迁移时，接入目标角色图片。提示词里用 <Picture 1> 指代。"
+      },
+      "picture_2": {
+        "name": "参考图 2"
+      },
+      "guide": {
+        "name": "动作视频",
+        "tooltip": "接入原生加载视频节点。按 24 帧每秒从片头取指定帧数。"
+      },
+      "loras": {
+        "name": "附加 LoRA"
+      },
+      "prompt": {
+        "name": "提示词"
+      },
+      "width": {
+        "name": "首轮宽度"
+      },
+      "height": {
+        "name": "首轮高度"
+      },
+      "frames": {
+        "name": "帧数",
+        "tooltip": "从 22 帧起，每次加 17。56 帧约 2.33 秒，175 帧约 7.29 秒。动作视频要足够长。"
+      },
+      "seed": {
+        "name": "随机种子"
+      },
+      "control_after_generate": {
+        "name": "生成后的种子"
+      },
+      "steps": {
+        "name": "首轮步数",
+        "tooltip": "启用 Turbo 时选 4 或 8 步。"
+      },
+      "attention": {
+        "name": "注意力模式",
+        "tooltip": "preview4 加速，mps 使用原版注意力。"
+      },
+      "turbo": {
+        "name": "启用 Turbo"
+      },
+      "turbo_strength": {
+        "name": "Turbo 强度"
+      },
+      "motion_strength": {
+        "name": "动作 LoRA 强度",
+        "tooltip": "只在连接动作视频后生效。强度设为 0 仍保留视频引导。"
+      },
+      "audio_mode": {
+        "name": "首轮声音",
+        "tooltip": "generate 生成声音，guide 用原声引导，keep_original 保留引导视频原声。"
+      },
+      "sampler": {
+        "name": "采样器"
+      },
+      "guide_encoder": {
+        "name": "引导编码",
+        "tooltip": "推荐 aligned，按 17 帧对齐并使用 M5 加速。aligned_exact 保持相同时序，使用原始浮点精度。tensor 和 exact 用于复现旧版连续编码。"
+      }
+    },
+    "outputs": {
+      "0": {
+        "name": "首轮视频"
+      },
+      "1": {
+        "name": "首轮结果"
+      }
+    }
+  },
+  "H3MetalRefine": {
+    "display_name": "H3 Metal · 二次采样",
+    "description": "先放大视频潜变量，再做低噪补采。默认保留首轮声音。建议从 2 步、起始噪声 0.28 开始。",
+    "inputs": {
+      "take": {
+        "name": "首轮结果",
+        "tooltip": "从 H3 Metal 第一轮生成的第二个输出口接入。"
+      },
+      "width": {
+        "name": "目标宽度"
+      },
+      "height": {
+        "name": "目标高度"
+      },
+      "upscale": {
+        "name": "潜变量放大",
+        "tooltip": "推荐 lbh。普通 bicubic 和 bilinear 插值可作对照，可能出现重影。"
+      },
+      "tier": {
+        "name": "锐度档位",
+        "tooltip": "仅对 lbh 放大生效。1 更接近原图，6 强调细节，过高可能放大伪影。"
+      },
+      "steps": {
+        "name": "补采步数",
+        "tooltip": "0 只放大和解码，2 适合快速补细节，3 可用于对比。"
+      },
+      "sigma": {
+        "name": "起始噪声",
+        "tooltip": "越高重绘越多。它是起始 sigma，与普通 KSampler 的 denoise 滑块含义不同。"
+      },
+      "guide_grid": {
+        "name": "动作引导",
+        "tooltip": "source 复用首轮动作分辨率，full 按目标分辨率重新编码，off 关闭本轮视频引导和动作 LoRA。"
+      },
+      "sampler": {
+        "name": "补采采样器"
+      },
+      "audio": {
+        "name": "最终声音",
+        "tooltip": "first_pass 原样复制首轮音轨，resample 使用补采生成的声音。"
+      },
+      "extra_prompt": {
+        "name": "补充提示词",
+        "tooltip": "可选。保留原提示词，在末尾追加内容。"
+      }
+    },
+    "outputs": {
+      "0": {
+        "name": "补采视频"
+      }
+    }
+  },
+  "H3MetalSavedFirstPass": {
+    "display_name": "H3 Metal · 复用首轮",
+    "description": "按原始图片、动作片、提示词、模型和首轮参数核对数据，跨重启复用未压缩的首轮音视频潜变量。",
+    "inputs": {
+      "picture_1": {
+        "name": "参考图 1",
+        "tooltip": "动作迁移时，接入目标角色图片。提示词里用 <Picture 1> 指代。"
+      },
+      "picture_2": {
+        "name": "参考图 2"
+      },
+      "guide": {
+        "name": "动作视频",
+        "tooltip": "接入原生加载视频节点。按 24 帧每秒从片头取指定帧数。"
+      },
+      "loras": {
+        "name": "附加 LoRA"
+      },
+      "prompt": {
+        "name": "提示词"
+      },
+      "width": {
+        "name": "首轮宽度"
+      },
+      "height": {
+        "name": "首轮高度"
+      },
+      "frames": {
+        "name": "帧数",
+        "tooltip": "从 22 帧起，每次加 17。56 帧约 2.33 秒，175 帧约 7.29 秒。动作视频要足够长。"
+      },
+      "seed": {
+        "name": "随机种子"
+      },
+      "control_after_generate": {
+        "name": "生成后的种子"
+      },
+      "steps": {
+        "name": "首轮步数",
+        "tooltip": "启用 Turbo 时选 4 或 8 步。"
+      },
+      "attention": {
+        "name": "注意力模式",
+        "tooltip": "preview4 加速，mps 使用原版注意力。"
+      },
+      "turbo": {
+        "name": "启用 Turbo"
+      },
+      "turbo_strength": {
+        "name": "Turbo 强度"
+      },
+      "motion_strength": {
+        "name": "动作 LoRA 强度",
+        "tooltip": "只在连接动作视频后生效。强度设为 0 仍保留视频引导。"
+      },
+      "audio_mode": {
+        "name": "首轮声音",
+        "tooltip": "generate 生成声音，guide 用原声引导，keep_original 保留引导视频原声。"
+      },
+      "sampler": {
+        "name": "采样器"
+      },
+      "guide_encoder": {
+        "name": "引导编码",
+        "tooltip": "推荐 aligned，按 17 帧对齐并使用 M5 加速。aligned_exact 保持相同时序，使用原始浮点精度。tensor 和 exact 用于复现旧版连续编码。"
+      },
+      "storage": {
+        "name": "首轮存档",
+        "tooltip": "saved_only 只读已有存档，不匹配就停止。reuse_or_generate 在没有匹配时重新生成，把首轮视频和未压缩的潜变量保存在项目的 saved-first 文件夹。"
+      }
+    },
+    "outputs": {
+      "0": {
+        "name": "首轮视频"
+      },
+      "1": {
+        "name": "首轮结果"
+      }
+    }
+  },
+  "H3MetalGenerate": {
+    "display_name": "H3 Metal · Singularity V3",
+    "description": "使用剪枝 INT8 版 Ref2VA 生成音视频。接入参考图和动作视频后启用动作迁移，输出为 24 帧每秒。",
+    "inputs": {
+      "picture_1": {
+        "name": "参考图 1",
+        "tooltip": "动作迁移时，接入目标角色图片。提示词里用 <Picture 1> 指代。"
+      },
+      "picture_2": {
+        "name": "参考图 2"
+      },
+      "guide": {
+        "name": "动作视频",
+        "tooltip": "接入原生加载视频节点。按 24 帧每秒从片头取指定帧数。"
+      },
+      "loras": {
+        "name": "附加 LoRA"
+      },
+      "prompt": {
+        "name": "提示词"
+      },
+      "width": {
+        "name": "首轮宽度"
+      },
+      "height": {
+        "name": "首轮高度"
+      },
+      "frames": {
+        "name": "帧数",
+        "tooltip": "从 22 帧起，每次加 17。56 帧约 2.33 秒，175 帧约 7.29 秒。动作视频要足够长。"
+      },
+      "seed": {
+        "name": "随机种子"
+      },
+      "control_after_generate": {
+        "name": "生成后的种子"
+      },
+      "steps": {
+        "name": "首轮步数",
+        "tooltip": "启用 Turbo 时选 4 或 8 步。"
+      },
+      "attention": {
+        "name": "注意力模式",
+        "tooltip": "preview4 加速，mps 使用原版注意力。"
+      },
+      "turbo": {
+        "name": "启用 Turbo"
+      },
+      "turbo_strength": {
+        "name": "Turbo 强度"
+      },
+      "motion_strength": {
+        "name": "动作 LoRA 强度",
+        "tooltip": "只在连接动作视频后生效。强度设为 0 仍保留视频引导。"
+      },
+      "audio_mode": {
+        "name": "首轮声音",
+        "tooltip": "generate 生成声音，guide 用原声引导，keep_original 保留引导视频原声。"
+      },
+      "sampler": {
+        "name": "采样器"
+      }
+    }
+  },
+  "H3MetalLoRA": {
+    "display_name": "H3 Metal · LoRA",
+    "description": "串联多个节点即可叠加 LoRA 并单独调节权重。",
+    "inputs": {
+      "name": {
+        "name": "LoRA 文件"
+      },
+      "strength": {
+        "name": "权重"
+      },
+      "loras": {
+        "name": "已有 LoRA"
+      }
+    }
+  }
+}
